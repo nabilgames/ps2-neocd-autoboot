@@ -111,7 +111,7 @@ jobs:
           patch = """int rarch_main(int argc, char *argv[], void *data)
           {
              static char *neocd_argv[] = { "cdrom0:/NEOCD.ELF", "cdrom0:/NEOGEOCD/GAME.CUE", NULL };
-             if (argc < 2 || !argv || !argv[1] || argv[1][0] == '\\0')
+             if (argc < 2 || !argv || !argv[1] || argv[1][0] == 0)
              {
                 argc = 2;
                 argv = neocd_argv;
