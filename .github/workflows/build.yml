@@ -1,4 +1,4 @@
-name: Build PS2 Universal Launcher + NeoCD
+name: Build PS2 Universal Launcher + NeoCD-PS2
 
 on:
   workflow_dispatch:
@@ -47,86 +47,41 @@ jobs:
           cp BOOT.CFG output/
           printf "BOOT2 = cdrom0:\\SLUS_999.99;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n" > output/SYSTEM.CNF
 
-      - name: Clone NeoCD Core and RetroArch PS2
+      - name: Clone NeoCD-PS2 Source
         run: |
-          git clone --depth 1 https://github.com/libretro/neocd_libretro.git
-          git clone --depth 1 https://github.com/libretro/RetroArch.git
+          git clone --depth 1 https://github.com/obiot/NeoCD-PS2.git neocd-ps2-src
 
-      - name: Compile NeoCD Core for PS2
-        working-directory: neocd_libretro
-        run: |
-          export PS2DEV=/usr/local/ps2dev
-          export PS2SDK=$PS2DEV/ps2sdk
-          export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
-          python3 -c '
-          import re
-          for fname in ["Makefile", "Makefile.common"]:
-              try:
-                  with open(fname, "r") as f:
-                      txt = f.read()
-                  txt = txt.replace("-fPIC", "-fno-pic -mno-abicalls")
-                  txt = txt.replace("-fpic", "-fno-pic -mno-abicalls")
-                  txt = txt.replace("-flto=auto", "").replace("-fuse-linker-plugin", "")
-                  txt = re.sub(r"(\s+)0(\s+-c\b)", r"\1\2", txt)
-                  with open(fname, "w") as f:
-                      f.write(txt)
-              except FileNotFoundError:
-                  pass
-          '
-          EE_PREFIX=mips64r5900el-ps2-elf
-          PS2_EXTRA="-D__PS2__ -G8 -O2 -fno-pic -mno-abicalls -Ilibretro-common/include -Ideps/libretro-common/include -Wno-error=incompatible-pointer-types"
-          make -j$(nproc) \
-            CC="${EE_PREFIX}-gcc" \
-            CXX="${EE_PREFIX}-g++" \
-            AR="${EE_PREFIX}-ar" \
-            platform=unix \
-            STATIC_LINKING=1 \
-            EXTRA_CFLAGS="$PS2_EXTRA" \
-            EXTRA_CXXFLAGS="$PS2_EXTRA"
-          LIB_FILE=$(find . -maxdepth 3 -name "*neocd*" \( -name "*.a" -o -name "*.so" \) | head -n 1)
-          echo "Archive NeoCD retenue : $LIB_FILE"
-          test -n "$LIB_FILE"
-          cp "$LIB_FILE" ../RetroArch/libretro_ps2.a
-
-      - name: Patch and Compile RetroArch PS2 (NEOCD.ELF)
-        working-directory: RetroArch
+      - name: Prepare and Compile NeoCD-PS2 ELF
+        working-directory: neocd-ps2-src
         run: |
           export PS2DEV=/usr/local/ps2dev
           export PS2SDK=$PS2DEV/ps2sdk
           export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
+          find . -maxdepth 3 -type f
+          MK=$(find . -maxdepth 3 -name "Makefile*" | head -n 1)
+          echo "Makefile trouve : $MK"
+          test -n "$MK"
+          MK_DIR=$(dirname "$MK")
+          MK_BASE=$(basename "$MK")
           python3 -c '
-          with open("Makefile.ps2", "r") as f:
-              mk = f.read()
-          mk = mk.replace("-G0", "-G8")
-          mk += "\nCFLAGS += -G8 -fno-pic -mno-abicalls\n"
-          mk += "CXXFLAGS += -G8 -fno-pic -mno-abicalls\n"
-          mk += "LDFLAGS += -G8 -fno-pic -mno-abicalls -Wl,--relax\n"
-          with open("Makefile.ps2", "w") as f:
-              f.write(mk)
-
-          with open("retroarch.c", "r") as f:
-              ra = f.read()
-
-          sig = "int rarch_main(int argc, char *argv[], void *data)"
-          patch = """int rarch_main(int argc, char *argv[], void *data)
-          {
-             static char *neocd_argv[] = { "cdrom0:/NEOCD.ELF", "cdrom0:/NEOGEOCD/GAME.CUE", NULL };
-             if (argc < 2 || !argv || !argv[1] || argv[1][0] == 0)
-             {
-                argc = 2;
-                argv = neocd_argv;
-             }
-          """
-          if "neocd_argv" not in ra and sig in ra:
-              ra = ra.replace(sig + "\n{", patch, 1)
-              with open("retroarch.c", "w") as f:
-                  f.write(ra)
-          '
-          make -f Makefile.ps2 -j$(nproc)
-          cp retroarch_ps2.elf ../output/NEOCD.ELF
+          import sys
+          path = sys.argv[1]
+          with open(path, "r", errors="ignore") as f:
+              txt = f.read()
+          txt = txt.replace("-fPIC", "-fno-pic -mno-abicalls").replace("-fpic", "-fno-pic -mno-abicalls")
+          txt += "\nEE_CFLAGS += -G8 -fno-pic -mno-abicalls -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration\n"
+          txt += "EE_CXXFLAGS += -G8 -fno-pic -mno-abicalls -Wno-error=incompatible-pointer-types\n"
+          with open(path, "w") as f:
+              f.write(txt)
+          ' "$MK"
+          make -C "$MK_DIR" -f "$MK_BASE" -j$(nproc)
+          ELF_OUT=$(find "$MK_DIR" -maxdepth 3 -name "*.elf" | head -n 1)
+          echo "ELF produit : $ELF_OUT"
+          test -n "$ELF_OUT"
+          cp "$ELF_OUT" ../output/NEOCD.ELF
 
       - name: Upload Ready-to-Build ISO Files
         uses: actions/upload-artifact@v4
         with:
-          name: PS2-NeoCD-Universal-Autoboot
+          name: PS2-NeoCD-Native-Autoboot
           path: output/
