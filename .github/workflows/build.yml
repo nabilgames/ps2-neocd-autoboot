@@ -59,11 +59,15 @@ jobs:
           export PS2SDK=$PS2DEV/ps2sdk
           export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
           python3 -c '
+          import re
           for fname in ["Makefile", "Makefile.common"]:
               try:
                   with open(fname, "r") as f:
                       txt = f.read()
-                  txt = txt.replace("-fPIC", "-fno-pic -mno-abicalls").replace("-fpic", "-fno-pic -mno-abicalls")
+                  txt = txt.replace("-fPIC", "-fno-pic -mno-abicalls")
+                  txt = txt.replace("-fpic", "-fno-pic -mno-abicalls")
+                  txt = txt.replace("-flto=auto", "").replace("-fuse-linker-plugin", "")
+                  txt = re.sub(r"(\s+)0(\s+-c\b)", r"\1\2", txt)
                   with open(fname, "w") as f:
                       f.write(txt)
               except FileNotFoundError:
@@ -77,8 +81,6 @@ jobs:
             AR="${EE_PREFIX}-ar" \
             platform=unix \
             STATIC_LINKING=1 \
-            fpic=0 \
-            PIC=0 \
             EXTRA_CFLAGS="$PS2_EXTRA" \
             EXTRA_CXXFLAGS="$PS2_EXTRA"
           LIB_FILE=$(find . -maxdepth 3 -name "*neocd*" \( -name "*.a" -o -name "*.so" \) | head -n 1)
