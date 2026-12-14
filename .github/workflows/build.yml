@@ -70,7 +70,7 @@ jobs:
                   pass
           '
           EE_PREFIX=mips64r5900el-ps2-elf
-          PS2_FLAGS="-D__PS2__ -G8 -O2 -fno-pic -mno-abicalls -Wno-error=incompatible-pointer-types"
+          PS2_EXTRA="-D__PS2__ -G8 -O2 -fno-pic -mno-abicalls -Ilibretro-common/include -Ideps/libretro-common/include -Wno-error=incompatible-pointer-types"
           make -j$(nproc) \
             CC="${EE_PREFIX}-gcc" \
             CXX="${EE_PREFIX}-g++" \
@@ -79,8 +79,8 @@ jobs:
             STATIC_LINKING=1 \
             fpic=0 \
             PIC=0 \
-            CFLAGS="$PS2_FLAGS" \
-            CXXFLAGS="$PS2_FLAGS"
+            EXTRA_CFLAGS="$PS2_EXTRA" \
+            EXTRA_CXXFLAGS="$PS2_EXTRA"
           LIB_FILE=$(find . -maxdepth 3 -name "*neocd*" \( -name "*.a" -o -name "*.so" \) | head -n 1)
           echo "Archive NeoCD retenue : $LIB_FILE"
           test -n "$LIB_FILE"
