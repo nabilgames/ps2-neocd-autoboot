@@ -1,0 +1,117 @@
+name: Build PS2 Universal Launcher + NeoCD
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-neocd-ps2:
+    runs-on: ubuntu-latest
+    container:
+      image: ps2dev/ps2dev:latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          apk add --no-cache git make bash python3 py3-pillow
+
+      - name: Convert logo.png to PS2 Texture Header
+        run: |
+          python3 -c '
+          from PIL import Image
+          img = Image.open("logo.png").convert("RGBA").resize((640, 448), Image.LANCZOS)
+          w, h = img.size
+          pixels = list(img.getdata())
+          with open("logo_data.h", "w") as f:
+              f.write(f"#define LOGO_WIDTH {w}\n#define LOGO_HEIGHT {h}\n")
+              f.write("static const unsigned int logo_pixels[] __attribute__((aligned(16))) = {\n")
+              for r, g, b, a in pixels:
+                  ps2_a = min(128, a // 2)
+                  val = (ps2_a << 24) | (b << 16) | (g << 8) | r
+                  f.write(f"0x{val:08x},")
+              f.write("\n};\n")
+          '
+
+      - name: Compile Universal Custom Launcher (SLUS_999.99)
+        run: |
+          export PS2DEV=/usr/local/ps2dev
+          export PS2SDK=$PS2DEV/ps2sdk
+          export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
+          make
+          mkdir -p output
+          cp SLUS_999.99 output/
+          cp BOOT.CFG output/
+          printf "BOOT2 = cdrom0:\\SLUS_999.99;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n" > output/SYSTEM.CNF
+
+      - name: Clone NeoCD Core and RetroArch PS2
+        run: |
+          git clone --depth 1 https://github.com/libretro/neocd_libretro.git
+          git clone --depth 1 https://github.com/libretro/RetroArch.git
+
+      - name: Compile NeoCD Core for PS2
+        working-directory: neocd_libretro
+        run: |
+          export PS2DEV=/usr/local/ps2dev
+          export PS2SDK=$PS2DEV/ps2sdk
+          export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
+          EE_PREFIX=mips64r5900el-ps2-elf
+          PS2_FLAGS="-D__PS2__ -G8 -O2 -fno-pic -mno-abicalls"
+          make -j$(nproc) \
+            CC="${EE_PREFIX}-gcc" \
+            CXX="${EE_PREFIX}-g++" \
+            AR="${EE_PREFIX}-ar" \
+            platform=unix \
+            STATIC_LINKING=1 \
+            CFLAGS="$PS2_FLAGS" \
+            CXXFLAGS="$PS2_FLAGS"
+          LIB_FILE=$(find . -maxdepth 3 -name "*neocd*" \( -name "*.a" -o -name "*.so" \) | head -n 1)
+          echo "Archive NeoCD retenue : $LIB_FILE"
+          test -n "$LIB_FILE"
+          cp "$LIB_FILE" ../RetroArch/libretro_ps2.a
+
+      - name: Patch and Compile RetroArch PS2 (NEOCD.ELF)
+        working-directory: RetroArch
+        run: |
+          export PS2DEV=/usr/local/ps2dev
+          export PS2SDK=$PS2DEV/ps2sdk
+          export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
+          python3 -c '
+          with open("Makefile.ps2", "r") as f:
+              mk = f.read()
+          mk = mk.replace("-G0", "-G8")
+          mk += "\nCFLAGS += -G8 -fno-pic -mno-abicalls\n"
+          mk += "CXXFLAGS += -G8 -fno-pic -mno-abicalls\n"
+          mk += "LDFLAGS += -G8 -fno-pic -mno-abicalls -Wl,--relax\n"
+          with open("Makefile.ps2", "w") as f:
+              f.write(mk)
+
+          with open("retroarch.c", "r") as f:
+              ra = f.read()
+
+          sig = "int rarch_main(int argc, char *argv[], void *data)"
+          patch = """int rarch_main(int argc, char *argv[], void *data)
+          {
+             static char *neocd_argv[] = { "cdrom0:/NEOCD.ELF", "cdrom0:/NEOGEOCD/GAME.CUE", NULL };
+             if (argc < 2 || !argv || !argv[1] || argv[1][0] == '\\0')
+             {
+                argc = 2;
+                argv = neocd_argv;
+             }
+          """
+          if "neocd_argv" not in ra and sig in ra:
+              ra = ra.replace(sig + "\n{", patch, 1)
+              with open("retroarch.c", "w") as f:
+                  f.write(ra)
+          '
+          make -f Makefile.ps2 -j$(nproc)
+          cp retroarch_ps2.elf ../output/NEOCD.ELF
+
+      - name: Upload Ready-to-Build ISO Files
+        uses: actions/upload-artifact@v4
+        with:
+          name: PS2-NeoCD-Universal-Autoboot
+          path: output/
